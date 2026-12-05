@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/util/retry"
 	cloudprovider "k8s.io/cloud-provider"
 	"k8s.io/klog"
+	"k8s.io/utils/ptr"
 	"k8s.io/utils/set"
 
 	"github.com/kube-vip/kube-vip-cloud-provider/pkg/config"
@@ -154,7 +155,7 @@ func parseAddrList(inputString string) (addrs []netip.Addr, err error) {
 }
 
 // Gather infos about implemented services
-func mapImplementedServices(svcs *v1.ServiceList, allowShare bool) (inUseSet *netipx.IPSet, servicePortMap map[string]*set.Set[int32], err error) {
+func mapImplementedServices(svcs *v1.ServiceList, allowShare bool, requestingService *v1.Service) (inUseSet *netipx.IPSet, servicePortMap map[string]*set.Set[int32], err error) {
 
 	builder := &netipx.IPSetBuilder{}
 	servicePortMap = map[string]*set.Set[int32]{}
@@ -174,7 +175,8 @@ func mapImplementedServices(svcs *v1.ServiceList, allowShare bool) (inUseSet *ne
 
 				// Store service port mapping to help decide whether services could share the same IP.
 				if allowShare && addr.Is4() {
-					if len(svc.Spec.Ports) != 0 {
+					if len(svc.Spec.Ports) != 0 &&
+						ptr.Deref(svc.Spec.LoadBalancerClass, "") == ptr.Deref(requestingService.Spec.LoadBalancerClass, "") {
 						for p := range svc.Spec.Ports {
 							var port = svc.Spec.Ports[p].Port
 
@@ -187,9 +189,7 @@ func mapImplementedServices(svcs *v1.ServiceList, allowShare bool) (inUseSet *ne
 							portSet.Insert(port)
 						}
 					} else {
-						// special case, if the services does not define ports
-						klog.Warningf("Service [%s] does not define ports, consider IP %s non-shareble", svc.Name, ip)
-
+						// A different LoadBalancerClass or missing ports makes the VIP non-shareable.
 						newSet := set.New[int32](0)
 						servicePortMap[ip] = &newSet
 					}
@@ -293,7 +293,7 @@ func syncLoadBalancer(ctx context.Context, kubeClient kubernetes.Interface, serv
 		return &service.Status.LoadBalancer, err
 	}
 
-	inUseSet, servicePortMap, err := mapImplementedServices(svcs, allowShare)
+	inUseSet, servicePortMap, err := mapImplementedServices(svcs, allowShare, service)
 	if err != nil {
 		return nil, err
 	}
@@ -424,8 +424,8 @@ func discoverPool(cm *v1.ConfigMap, namespace, configMapName string) (pool strin
 // 1. get all used VipEndpoints (addr and port)
 // 2. build usedIpset
 // 3. find an IP in usedIps where the requested VipEndpoints are available
-//		if found: assign this IP and return. Services without a Ports account for the whole IP
-//		if not: find new free IP from Range and assign it
+//     if found: assign this IP and return. Services without a Ports account for the whole IP
+//     if not: find new free IP from Range and assign it
 
 func discoverSharedVIPs(service *v1.Service, servicePortMap map[string]*set.Set[int32], pool string) (vips string, err error) {
 	allowedIPs, err := getIPSetFromPool(pool)
