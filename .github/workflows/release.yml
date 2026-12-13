@@ -4,9 +4,16 @@ on:
   push:
     tags:
       - '*'
+
+permissions:
+  contents: read
+
 jobs:
   docker:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # Push images to ghcr.io
     steps:
       - name: Checkout
         uses: actions/checkout@v7

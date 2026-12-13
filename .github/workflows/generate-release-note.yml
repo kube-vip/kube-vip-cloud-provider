@@ -10,11 +10,13 @@ on:
 
 
 permissions:
-  contents: write # Allow to create a release.
+  contents: read
 
 jobs:
   generate-release-notes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # Allow to create a release.
     steps:
       - name: Checkout
         uses: actions/checkout@v7
